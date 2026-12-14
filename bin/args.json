@@ -45,6 +45,13 @@
       "type": "boolean",
       "default": false
     },
+    "stealth": {
+      "alias": "x",
+      "demandOption": false,
+      "description": "hide the headless browser from bot detection (puppeteer-extra stealth plugin, chromium only). --no-stealth to disable",
+      "type": "boolean",
+      "default": true
+    },
     "random-user-agent": {
       "alias": "u",
       "demandOption": false,
