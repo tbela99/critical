@@ -24,6 +24,10 @@ export interface CriticalOptions {
     colorScheme?: 'light' | 'dark';
     randomBrowser?: boolean;
     randomUserAgent?: boolean;
+    /**
+     * hide the headless browser from bot detection with the puppeteer-extra stealth plugin (chromium only). default: true
+     */
+    stealth?: boolean;
     html?: boolean;
     fonts?: boolean;
     output?: string;

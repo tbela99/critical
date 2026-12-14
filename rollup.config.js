@@ -4,7 +4,7 @@ import {dts} from "rollup-plugin-dts";
 import json from "@rollup/plugin-json";
 import nodeResolve from "@rollup/plugin-node-resolve";
 
-const external = ['playwright', 'playwright-core', 'yargs', 'chalk'];
+const external = ['playwright', 'playwright-core', 'playwright-extra', 'puppeteer-extra-plugin-stealth', 'yargs'];
 const plugins = [typescript(), commonjs(), json(), nodeResolve()];
 const sourcemap = true;
 
@@ -12,7 +12,7 @@ export default [
     {
         input: ['src/index.ts'],
         plugins,
-        external: external.concat('@tbela99/css-parser'),
+        external: external.concat('@tbela99/rust-css-parser-napi'),
         output: [{
             dir: './dist',
             preserveModules: true,

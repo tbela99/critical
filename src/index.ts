@@ -1,5 +1,7 @@
 import * as playwright from "playwright";
 import {Browser, BrowserContext, BrowserType, ConsoleMessage, devices, LaunchOptions, Page, Request} from "playwright";
+import {chromium as stealthChromium} from "playwright-extra";
+import StealthPlugin from "puppeteer-extra-plugin-stealth";
 import {basename, dirname} from "node:path";
 import {readFileSync} from "node:fs";
 import { realpath} from "node:fs/promises";
@@ -15,8 +17,8 @@ import type {
     CriticalResult,
     FontObject
 } from "./@types/index.d.ts";
-import chalk from "chalk";
-import {AstRule, EnumToken, expand, parse, render, transform, walk} from "@tbela99/css-parser";
+import {styleText} from "node:util";
+import {EnumToken, parse, render, transform} from "@tbela99/rust-css-parser-napi";
 import {createRequire} from 'node:module';
 import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -61,6 +63,39 @@ interface Context {
         width: number;
         height: number;
     }
+}
+
+let stealthLauncher: BrowserType | null = null;
+
+/**
+ * chromium launcher with the puppeteer-extra stealth plugin, created on first use
+ */
+function stealth(): BrowserType {
+
+    if (stealthLauncher == null) {
+
+        stealthChromium.use(StealthPlugin());
+        stealthLauncher = <BrowserType><unknown>stealthChromium;
+    }
+
+    return stealthLauncher;
+}
+
+/**
+ * open a page: wait for the load event, then for the network to be idle, at most `idleTimeout` ms.
+ * some pages never go idle (google.com, analytics, long polling): waiting for 'networkidle' in goto() timed out
+ * after 30s on them and produced empty files. the page is used as loaded when the network does not settle
+ */
+async function load(page: Page, url: string, label: string, verbose?: boolean, idleTimeout: number = 5000): Promise<void> {
+
+    await page.goto(url, {waitUntil: 'load'});
+    await page.waitForLoadState('networkidle', {timeout: idleTimeout}).catch(() => {
+
+        if (verbose) {
+
+            console.error(styleText('yellow', `[${label}]> the network is still busy after ${idleTimeout}ms, continuing`));
+        }
+    });
 }
 
 async function sleep(duration: number) {
@@ -184,9 +219,12 @@ export async function critical(url: string | CriticalOptions, options: CriticalO
     const styles: Set<string> = new Set<string>;
     const stats: CriticalCliStats[] = [];
     const browserName: BrowserOptions = <BrowserOptions>(options.randomBrowser ? ['chromium', 'firefox', 'webkit', 'edge', 'chrome'][Math.floor(Math.random() * 5)] : options.browser ?? 'chromium');
-    const chromium: BrowserType = <BrowserType>(['chromium', 'firefox', 'webkit', 'edge', 'chrome'].includes(browserName) &&
+    const browserType: BrowserType = <BrowserType>(['chromium', 'firefox', 'webkit', 'edge', 'chrome'].includes(browserName) &&
         // @ts-ignore
         playwright[browserName]) ?? <string>playwright.chromium ?? 'chromium';
+    // stealth (on by default): the puppeteer-extra stealth evasions hide the headless browser from bot detection
+    // (navigator.webdriver, HeadlessChrome user agent, plugins, window.chrome, WebGL vendor, ...). chromium only
+    const chromium: BrowserType = options.stealth !== false && browserType.name() == 'chromium' ? stealth() : browserType;
 
     if (options.input != null) {
 
@@ -197,7 +235,7 @@ export async function critical(url: string | CriticalOptions, options: CriticalO
 
         process.chdir(process.cwd());
 
-        await page.goto(options.input.startsWith('data:') ? options.input : 'data:text/html;base64,' + Buffer.from(options.input).toString('base64'), {waitUntil: 'networkidle'});
+        await load(page, options.input.startsWith('data:') ? options.input : 'data:text/html;base64,' + Buffer.from(options.input).toString('base64'), 'input', options.verbose);
 
         let base: string = options.base ?? 'file://' + process.cwd();
 
@@ -375,8 +413,8 @@ export async function critical(url: string | CriticalOptions, options: CriticalO
 
         if (options.verbose || options.console) {
 
-            console.error(chalk.blue(`[${shortUrl}]> selected browser `) + chalk.green(chromium.name()));
-            console.error(chalk.blue(`[${shortUrl}${size}]> set viewport to `) + chalk.green(`${dimension.width}x${dimension.height}`));
+            console.error(styleText('blue', `[${shortUrl}]> selected browser `) + styleText('green', chromium.name()));
+            console.error(styleText('blue', `[${shortUrl}${size}]> set viewport to `) + styleText('green', `${dimension.width}x${dimension.height}`));
         }
 
         const {browser, context, page} = await createBrowser(options, dimension, chromium, browserName);
@@ -394,17 +432,17 @@ export async function critical(url: string | CriticalOptions, options: CriticalO
 
                 page.on('console', (message: ConsoleMessage) =>
                     // @ts-ignore
-                    console.error(chalk.yellow(`[${shortUrl}${size}]> ${message.type().replace(/^([a-z])/, (all: string, one: string): string => one.toUpperCase())} ${message.text()}`)))
+                    console.error(styleText('yellow', `[${shortUrl}${size}]> ${message.type().replace(/^([a-z])/, (all: string, one: string): string => one.toUpperCase())} ${message.text()}`)))
                     // @ts-ignore
-                    .on('pageerror', ({message}) => console.error(chalk.red(`[${shortUrl}${size}]> ${message}`)))
+                    .on('pageerror', ({message}) => console.error(styleText('red', `[${shortUrl}${size}]> ${message}`)))
                     .on('requestfailed', (request: Request) => {
 
                         const failure = request.failure();
-                        console.error(chalk.red(`[${shortUrl}${size}]> ${failure && failure.errorText} ${request.url()}`))
+                        console.error(styleText('red', `[${shortUrl}${size}]> ${failure && failure.errorText} ${request.url()}`))
                     });
             }
 
-            console.error(chalk.blue(`[${shortUrl}${size}]> open `) + url);
+            console.error(styleText('blue', `[${shortUrl}${size}]> open `) + url);
 
             if (options.input != null) {
 
@@ -421,7 +459,7 @@ export async function critical(url: string | CriticalOptions, options: CriticalO
                 process.on('unhandledRejection', async () => await rm(dir, {recursive: true}));
             }
 
-            await page.goto(url, {waitUntil: 'networkidle'});
+            await load(page, url, `${shortUrl}${size}`, options.verbose);
 
             if (options.screenshot) {
 
@@ -436,7 +474,7 @@ export async function critical(url: string | CriticalOptions, options: CriticalO
 
                 if (options.verbose) {
 
-                    console.error(chalk.blue(`[${shortUrl}${size}]> generating screenshot at `) + chalk.green(screenshot.path));
+                    console.error(styleText('blue', `[${shortUrl}${size}]> generating screenshot at `) + styleText('green', screenshot.path));
                 }
 
                 await page.screenshot(screenshot);
@@ -444,7 +482,7 @@ export async function critical(url: string | CriticalOptions, options: CriticalO
 
             if (options.verbose) {
 
-                console.error(chalk.blue(`[${shortUrl}${size}]> collect critical data`));
+                console.error(styleText('blue', `[${shortUrl}${size}]> collect critical data`));
             }
 
             const data = await page.evaluate(async (param: { options: CriticalExtractOptions }) => {
@@ -519,7 +557,7 @@ export async function critical(url: string | CriticalOptions, options: CriticalO
             const dimension = dimensions[0];
             const size: string = ` (${dimension.width}x${dimension.height})`;
 
-            console.error(chalk.blue(`[${shortUrl}${size}]> open `) + url);
+            console.error(styleText('blue', `[${shortUrl}${size}]> open `) + url);
 
             if (options.input != null) {
 
@@ -536,15 +574,19 @@ export async function critical(url: string | CriticalOptions, options: CriticalO
                 process.on('unhandledRejection', async () => await rm(dir, {recursive: true, force: true}));
             }
 
-            await page.goto(url, {waitUntil: 'networkidle'});
+            await load(page, url, shortUrl, options.verbose);
 
-            const result = await parse(rawCSS, {minify: false}).then(result => Object.assign(result, {ast: expand(result.ast)}));
+            // the ast lives in a native arena: nodes are ids, read and modified through the arena
+            const {arena, ast} = await parse(rawCSS, {minify: false});
 
-            for (const {node, parent} of walk(result.ast)) {
+            arena.expand(ast);
 
-                if (node.typ == EnumToken.RuleNodeType) {
+            // the walker reads the children lazily: the current node can be detached
+            for (const id of arena.walk(ast)) {
 
-                    const filtered = await Promise.all(splitRule((node as AstRule).sel).map(async sel => {
+                if (arena.getType(id) == EnumToken.RuleNodeType) {
+
+                    const filtered = await Promise.all(splitRule(arena.getSelector(id)).map(async sel => {
 
                         const rule: string[] = sel.filter(sel => !sel.match(/::?((before)|(after))/));
 
@@ -561,15 +603,15 @@ export async function critical(url: string | CriticalOptions, options: CriticalO
 
                     if (filtered.length == 0) {
 
-                        parent!.chi.splice(parent!.chi.indexOf(node), 1);
+                        arena.detach(id);
                     } else {
 
-                        (node as AstRule).sel = filtered.reduce((acc, curr) => acc + (acc.length == 0 ? '' : ',') + curr.join(''), '');
+                        arena.setSelector(id, filtered.reduce((acc, curr) => acc + (acc.length == 0 ? '' : ',') + curr.join(''), ''));
                     }
                 }
             }
 
-            css = render(result.ast, {minify: false, expandNestingRules: true}).code;
+            css = render(arena, ast, {minify: false, expandNestingRules: true}).code;
 
             await page.close();
             await context.close();
@@ -581,7 +623,7 @@ export async function critical(url: string | CriticalOptions, options: CriticalO
             unminified: string
         } = (await transform(css, {expandNestingRules: true}).then(result => {
 
-            return {code: result.code, unminified: render(result.ast, {minify: false, expandNestingRules: true}).code}
+            return {code: result.code, unminified: render(result.arena, result.ast, {minify: false, expandNestingRules: true}).code}
         }));
 
         const {code: nestedCSS, unminified: nestedUnminified}: {
@@ -589,7 +631,7 @@ export async function critical(url: string | CriticalOptions, options: CriticalO
             unminified: string
         } = (await transform(css, {nestingRules: true}).then(result => {
 
-            return {code: result.code, unminified: render(result.ast, {minify: false}).code}
+            return {code: result.code, unminified: render(result.arena, result.ast, {minify: false}).code}
         }));
 
         let cssFile: string = options.filename;
@@ -605,23 +647,23 @@ export async function critical(url: string | CriticalOptions, options: CriticalO
         minNestedCssFile = cssFile.slice(0, -4) + '.nested.min.css' as string;
         nestedCssFile = cssFile.slice(0, -4) + '.nested.css' as string;
 
-        console.error(chalk.blue(`[${shortUrl}]> writing css at `) + chalk.green(minCssFile + ' [' + size(code.length) + ']'));
+        console.error(styleText('blue', `[${shortUrl}]> writing css at `) + styleText('green', minCssFile + ' [' + size(code.length) + ']'));
 
         // @ts-ignore
         await writeFile(minCssFile, code);
 
-        console.error(chalk.blue(`[${shortUrl}]> writing css at `) + chalk.green(cssFile + ' [' + size(unminified.length) + ']'));
+        console.error(styleText('blue', `[${shortUrl}]> writing css at `) + styleText('green', cssFile + ' [' + size(unminified.length) + ']'));
 
         await writeFile(cssFile, unminified);
 
         // @ts-ignore
         await writeFile(rawCssFile, rawCSS);
 
-        console.error(chalk.blue(`[${shortUrl}]> writing css at `) + chalk.green(minNestedCssFile + ' [' + size(nestedCSS.length) + ']'));
+        console.error(styleText('blue', `[${shortUrl}]> writing css at `) + styleText('green', minNestedCssFile + ' [' + size(nestedCSS.length) + ']'));
         // @ts-ignore
         await writeFile(minNestedCssFile, nestedCSS);
 
-        console.error(chalk.blue(`[${shortUrl}]> writing css at `) + chalk.green(nestedCssFile + ' [' + size(nestedUnminified.length) + ']'));
+        console.error(styleText('blue', `[${shortUrl}]> writing css at `) + styleText('green', nestedCssFile + ' [' + size(nestedUnminified.length) + ']'));
 
         await writeFile(nestedCssFile, nestedUnminified);
 
@@ -657,12 +699,12 @@ export async function critical(url: string | CriticalOptions, options: CriticalO
 
         if (fontObjects.size == 0) {
 
-            console.error(chalk.yellow(`[${shortUrl}]> no preload font found`));
+            console.error(styleText('yellow', `[${shortUrl}]> no preload font found`));
         } else {
 
             data = fontscript([...fontObjects]);
-            console.error(chalk.blue(`[${shortUrl}]> writing `) + chalk.green(fontObjects.size.toString()) + chalk.blue(` preload font script at `) +
-                chalk.green(`${fontJS} [` + size(data.length) + ']'));
+            console.error(styleText('blue', `[${shortUrl}]> writing `) + styleText('green', fontObjects.size.toString()) + styleText('blue', ` preload font script at `) +
+                styleText('green', `${fontJS} [` + size(data.length) + ']'));
         }
 
         // @ts-ignore

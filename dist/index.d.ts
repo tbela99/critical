@@ -24,6 +24,10 @@ interface CriticalOptions {
     colorScheme?: 'light' | 'dark';
     randomBrowser?: boolean;
     randomUserAgent?: boolean;
+    /**
+     * hide the headless browser from bot detection with the puppeteer-extra stealth plugin (chromium only). default: true
+     */
+    stealth?: boolean;
     html?: boolean;
     fonts?: boolean;
     output?: string;
@@ -66,11 +70,11 @@ interface CriticalCliResult {
 }
 
 /**
- * execute critical css generation
+ * execute critical css data generation
  */
 declare function critical(options: CriticalOptions): Promise<CriticalCliResult>;
 /**
- * execute critical css generation
+ * execute critical css data generation
  */
 declare function critical(url: string, options: CriticalOptions): Promise<CriticalCliResult>;
 
