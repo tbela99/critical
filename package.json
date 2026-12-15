@@ -1,5 +1,5 @@
 {
-  "version": "1.3.2",
+  "version": "1.3.3",
   "name": "@tbela99/critical",
   "description": "Generate critical CSS path from HTML pages to enable instantaneous rendering",
   "type": "module",
