@@ -1,4 +1,4 @@
-name: Publish
+name: jsr-publish
 on:
   push:
     branches:
@@ -13,7 +13,7 @@ jobs:
       id-token: write
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Publish package
         run: npm install && npx jsr publish
