@@ -1,3 +1,10 @@
+/* 
+	Generate critical CSS path from HTML pages to enable instantaneous rendering
+
+	Author(s): Thierry Bela
+	Version: 1.3.2
+	License: MIT OR LGPL-3.0
+ */
 var critical = (function (exports) {
     'use strict';
 
