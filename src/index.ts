@@ -82,20 +82,28 @@ function stealth(): BrowserType {
 }
 
 /**
- * open a page: wait for the load event, then for the network to be idle, at most `idleTimeout` ms.
- * some pages never go idle (google.com, analytics, long polling): waiting for 'networkidle' in goto() timed out
- * after 30s on them and produced empty files. the page is used as loaded when the network does not settle
+ * open a page without letting a stalled resource block it:
+ * - wait for the document (DOMContentLoaded): navigation errors (dns, http, tls) still fail
+ * - then for the load event, at most `loadTimeout` ms: a resource that never completes (a tracker blocked by a dns
+ *   filter that drops the connections, a hanging third party script) prevented the load event and timed out goto()
+ * - then for the network to be idle, at most `idleTimeout` ms: some pages never go idle (google.com, analytics,
+ *   long polling)
+ * the page is used as it is when a wait gives up: the stylesheets are loaded before the load event of the page
  */
-async function load(page: Page, url: string, label: string, verbose?: boolean, idleTimeout: number = 5000): Promise<void> {
+async function load(page: Page, url: string, label: string, verbose?: boolean, loadTimeout: number = 10000, idleTimeout: number = 5000): Promise<void> {
 
-    await page.goto(url, {waitUntil: 'load'});
-    await page.waitForLoadState('networkidle', {timeout: idleTimeout}).catch(() => {
+    await page.goto(url, {waitUntil: 'domcontentloaded'});
 
-        if (verbose) {
+    for (const [state, timeout] of <Array<['load' | 'networkidle', number]>>[['load', loadTimeout], ['networkidle', idleTimeout]]) {
 
-            console.error(styleText('yellow', `[${label}]> the network is still busy after ${idleTimeout}ms, continuing`));
-        }
-    });
+        await page.waitForLoadState(state, {timeout}).catch(() => {
+
+            if (verbose) {
+
+                console.error(styleText('yellow', `[${label}]> ${state == 'load' ? 'the page is still loading' : 'the network is still busy'} after ${timeout}ms, continuing`));
+            }
+        });
+    }
 }
 
 async function sleep(duration: number) {
